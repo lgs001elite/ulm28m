@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Creates a conda environment for Sensente/uLM-28M (the 28.8M micro language model) and downloads the model.
+# One-time setup: conda environment "ulm" + packages + model weights, then a check against the model card.
 #
-#   bash ulm_conda_setup.sh                 # environment "ulm", model into ./uLM-28M
+#   bash ulm_conda_setup.sh                 # environment "ulm"
 #   ULM_ENV=ulm2 bash ulm_conda_setup.sh    # another environment name
+#   WITH_EVAL=1 bash ulm_conda_setup.sh     # also install lm-eval for eval/zero_shot.py
 #
 # Uses your Miniforge (~/miniforge3). No admin rights, no Hugging Face token (the model is public, MIT).
 # Re-running is safe: finished parts are skipped.
@@ -11,12 +12,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_NAME="${ULM_ENV:-ulm}"
 CONDA="${CONDA_EXE:-$HOME/miniforge3/bin/conda}"
 REPO_ID="Sensente/uLM-28M"
-# Pinned model version: loading needs trust_remote_code, which runs the Python files in the model repo,
+# Pinned model version: loading the official folder needs trust_remote_code, which runs its Python files,
 # so the model card recommends fixing the revision. ULM_REV=main uses the newest version instead.
 REV="${ULM_REV:-7b2b00cb2324b45599cb1571b26b43e032b24a31}"
-MODEL_DIR="$HERE/uLM-28M"
+OFFICIAL="$HERE/models/uLM-28M"
+LLAMA="$HERE/models/uLM-28M-llama"
 say() { printf '\n== %s\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
+is_real() { [ -f "$1/model.safetensors" ] && [ "$(stat -c %s "$1/model.safetensors")" -gt 1000 ]; }   # not an LFS pointer
 
 [ -x "$CONDA" ] || die "conda not found at $CONDA (set CONDA_EXE to your conda)"
 
@@ -41,9 +44,9 @@ if ! "$PY" -c "import torch" 2>/dev/null; then
   fi
 fi
 
-say "Hugging Face packages (transformers 4.x, as the model card requires)"
-"$PY" -m pip install -q "transformers==4.57.1" "tokenizers==0.22.2" "safetensors==0.8.0" \
-  "huggingface_hub==0.36.2" "sentencepiece==0.2.1"
+say "Packages (requirements.txt)"
+"$PY" -m pip install -q -r "$HERE/requirements.txt"
+[ "${WITH_EVAL:-0}" = 1 ] && "$PY" -m pip install -q "lm-eval==0.4.13"
 "$PY" - <<'EOF'
 import torch, transformers
 print(f"   torch {torch.__version__} | transformers {transformers.__version__}")
@@ -51,27 +54,35 @@ if torch.cuda.is_available():
     x = torch.randn(256, 256, device="cuda"); (x @ x).sum().item()
     print(f"   GPU: {torch.cuda.get_device_name(0)} -- matmul ok")
 else:
-    print("   no CUDA GPU visible -- the model will run on the CPU (still fast: it is tiny)")
+    print("   no CUDA GPU visible -- the model runs on the CPU (still fast: it is tiny)")
 EOF
 
-say "Model $REPO_ID @ ${REV:0:12}"
-"$PY" - "$REPO_ID" "$REV" "$MODEL_DIR" <<'EOF' || die "download failed: check the network (huggingface.co); if it says the revision is not found, run:  ULM_REV=main bash ulm_conda_setup.sh"
+say "Model weights"
+if is_real "$OFFICIAL"; then
+  echo "   models/uLM-28M already has the weights"
+else
+  echo "   downloading $REPO_ID @ ${REV:0:12} into models/uLM-28M"
+  "$PY" - "$REPO_ID" "$REV" "$OFFICIAL" <<'EOF' || die "download failed: check the network (huggingface.co); if the revision is not found, run:  ULM_REV=main bash ulm_conda_setup.sh"
 import sys
 from huggingface_hub import snapshot_download
 repo, rev, out = sys.argv[1:]
-path = snapshot_download(repo_id=repo, revision=rev, local_dir=out)
-print(f"   saved in {path}")
+snapshot_download(repo_id=repo, revision=rev, local_dir=out)
 EOF
-echo "   Python code in the model folder (runs when the model loads):"
-ls -l "$MODEL_DIR"/*.py | awk '{print "     " $NF " (" $5 " bytes)"}'
+fi
+if ! is_real "$LLAMA"; then
+  echo "   making the standard Llama copy in models/uLM-28M-llama"
+  (cd "$HERE" && "$PY" optimize/convert_to_llama.py)
+fi
 
 say "Check against the model card"
-"$PY" "$HERE/ulm_run.py" check || die "check did not match the model card (see above)"
+(cd "$HERE" && "$PY" inference/ulm_run.py check --model-dir models/uLM-28M && "$PY" inference/ulm_run.py check) \
+  || die "check did not match the model card (see above)"
 
 cat <<EOF
 
-Done. Use it:
-   conda activate $ENV_NAME                     # enter the environment
-   python ulm_run.py ask "How do vaccines work?"
-   python ulm_run.py chat
+Done. Next:
+   conda activate $ENV_NAME                                  # enter the environment
+   cd "$HERE"
+   python inference/ulm_run.py ask "How do vaccines work?"   # try the model
+   cat docs/GUIDE.zh.md                                       # the learning guide (training, optimization, deployment)
 EOF
