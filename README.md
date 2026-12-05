@@ -32,7 +32,10 @@ ulm28m/
 ├── optimize/
 │   ├── convert_to_llama.py       official -> Llama format (checks the logits match)
 │   └── benchmark.py              fp32 vs bf16 vs int8: size, speed, and whether answers change
-├── deploy/collab_demo.py     the paper's idea: local uLM opening + large model (Ollama/OpenAI API) continuation
+├── deploy/
+│   ├── collab_demo.py            the paper's idea in the terminal: local uLM opening + large-model continuation
+│   ├── chat_app.py               the same as a chat box in the browser (standard library web server)
+│   └── chat.html                 the chat page
 └── docs/GUIDE.zh.md          learning guide (Chinese)
 ```
 
@@ -82,7 +85,11 @@ python optimize/benchmark.py --device cpu                  # fp32 / bf16 / int8 
 
 # 5. Deploy: local opening + large-model continuation (start Ollama first)
 python deploy/collab_demo.py "How do vaccines work?"
+python deploy/chat_app.py                                  # chat box at http://127.0.0.1:7860
 ```
+
+To open the chat box on another computer, forward the port over SSH, for example
+`ssh -J <jump-host> -L 7860:127.0.0.1:7860 <spark>`, then browse to http://127.0.0.1:7860 there.
 
 Training runs resume when started again with the same command. Use `nohup … > train.log 2>&1 &` for long runs.
 

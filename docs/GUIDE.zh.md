@@ -211,7 +211,22 @@ python optimize/benchmark.py --device cpu # CPU：再加上 int8
    python deploy/collab_demo.py --big-model qwen2.5:32b-instruct --chat
    ```
 
-3. **还没做的**：uLM 本身转 GGUF 放进 Ollama、手机端（ExecuTorch）、vLLM 批量服务。
+3. **网页聊天框**（`deploy/chat_app.py` + `deploy/chat.html`）：同样的协作方式，做成浏览器里的聊天界面。
+   绿色高亮的是本机 uLM 说出的开头，后面是大模型的续写，每条回答下面显示两边的耗时；右上角可切换“只用 uLM”。
+
+   ```bash
+   python deploy/chat_app.py                                  # 在 Spark 上启动，监听 127.0.0.1:7860
+   ssh -J jumper-server-linux -L 7860:127.0.0.1:7860 target-server-DGX
+   # 在 Mac 上另开一个终端：把 Spark 的 7860 端口转发到 Mac，然后用浏览器打开 http://127.0.0.1:7860
+   ```
+
+   它是怎么写的（三层，各管一件事）：
+   - **浏览器**（`chat.html`）：保存对话历史，把消息 POST 到 `/api/chat`，边收边显示；
+   - **服务器**（`chat_app.py`，只用 Python 标准库）：先用 uLM 生成开头并立刻发回，再把“接着这个开头往下写”的请求转给大模型，
+     收到一段转发一段；
+   - **流式传输**：用 server-sent events，每个事件一行 `event:` 加一行 `data:`（`opening`、`delta`、`done`、`error`）。
+
+4. **还没做的**：uLM 本身转 GGUF 放进 Ollama、手机端（ExecuTorch）、vLLM 批量服务。
 
 ---
 
@@ -234,4 +249,4 @@ python optimize/benchmark.py --device cpu # CPU：再加上 int8
 | 训练循环、损失、学习率 | `train/train.py`、`ulm/common.py` 的 `lr_at` |
 | 评测 | `eval/zero_shot.py` |
 | 格式转换、效率优化 | `optimize/` |
-| 部署 | `deploy/collab_demo.py` |
+| 部署 | `deploy/collab_demo.py`、`deploy/chat_app.py`、`deploy/chat.html` |

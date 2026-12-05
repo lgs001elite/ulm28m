@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>uLM chat</title>
+<style>
+  :root { --bg:#f7f7f5; --panel:#ffffff; --text:#1d1d1b; --muted:#6b6b66; --line:#e3e2dc;
+          --accent:#0f6e56; --accent-soft:#e1f5ee; --user:#1d1d1b; --user-text:#ffffff; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#161615; --panel:#1f1f1d; --text:#ecebe6; --muted:#9b9a93; --line:#33332f;
+            --accent:#5dcaa5; --accent-soft:#0e3a2f; --user:#ecebe6; --user-text:#161615; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font:16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text);
+         height:100vh; display:flex; flex-direction:column; }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel); }
+  header h1 { font-size:17px; font-weight:600; margin:0; }
+  #info { color:var(--muted); font-size:13px; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mode { display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .mode button { border:0; background:transparent; color:var(--muted); padding:6px 12px; font:inherit; font-size:13px; cursor:pointer; }
+  .mode button.on { background:var(--accent-soft); color:var(--accent); font-weight:600; }
+  #log { flex:1; overflow-y:auto; padding:24px 20px; }
+  .wrap { max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:18px; }
+  .msg { max-width:85%; white-space:pre-wrap; word-wrap:break-word; }
+  .user { align-self:flex-end; background:var(--user); color:var(--user-text); padding:10px 14px; border-radius:14px 14px 4px 14px; }
+  .bot { align-self:flex-start; }
+  .opening { background:var(--accent-soft); border-radius:4px; padding:1px 3px; }
+  .tag { display:inline-block; font-size:11px; color:var(--accent); border:1px solid var(--accent); border-radius:10px;
+         padding:0 7px; margin-right:6px; vertical-align:2px; }
+  .meta { color:var(--muted); font-size:12px; margin-top:6px; }
+  .err { color:#b3261e; font-size:13px; margin-top:6px; }
+  .cursor::after { content:"\25CF"; color:var(--accent); margin-left:3px; animation:blink 1s infinite; }
+  @keyframes blink { 50% { opacity:0.2; } }
+  #empty { text-align:center; color:var(--muted); margin-top:12vh; }
+  #empty .chips { display:flex; gap:8px; justify-content:center; flex-wrap:wrap; margin-top:16px; }
+  #empty button { border:1px solid var(--line); background:var(--panel); color:var(--text); border-radius:16px;
+                  padding:6px 14px; font:inherit; font-size:14px; cursor:pointer; }
+  form { border-top:1px solid var(--line); background:var(--panel); padding:14px 20px; }
+  .row { max-width:760px; margin:0 auto; display:flex; gap:10px; align-items:flex-end; }
+  textarea { flex:1; resize:none; border:1px solid var(--line); border-radius:10px; padding:10px 12px; font:inherit;
+             background:var(--bg); color:var(--text); max-height:160px; }
+  textarea:focus { outline:2px solid var(--accent); outline-offset:-1px; }
+  #send { border:0; border-radius:10px; padding:10px 18px; background:var(--accent); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  #send.stop { background:#8a8a84; }
+  .hint { max-width:760px; margin:6px auto 0; color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>uLM chat</h1>
+  <div id="info">connecting…</div>
+  <div class="mode" role="group" aria-label="Answer mode">
+    <button type="button" data-mode="collab" class="on">uLM + large model</button>
+    <button type="button" data-mode="ulm">uLM only</button>
+  </div>
+</header>
+<main id="log"><div class="wrap" id="msgs">
+  <div id="empty">
+    <div>The highlighted words come from the 28M model on this machine; the rest from the large model.</div>
+    <div class="chips">
+      <button type="button">How do vaccines work?</button>
+      <button type="button">Give me tips for better sleep.</button>
+      <button type="button">Why is the sky blue?</button>
+    </div>
+  </div>
+</div></main>
+<form id="form">
+  <div class="row">
+    <textarea id="q" rows="1" placeholder="Ask something…" aria-label="Your message"></textarea>
+    <button id="send" type="submit">Send</button>
+  </div>
+  <div class="hint">Enter sends · Shift+Enter for a new line</div>
+</form>
+<script>
+const msgs = document.getElementById('msgs'), log = document.getElementById('log');
+const q = document.getElementById('q'), send = document.getElementById('send'), form = document.getElementById('form');
+let mode = 'collab', history = [], ctrl = null;
+
+fetch('/api/info').then(r => r.json()).then(i => {
+  document.getElementById('info').textContent = `${i.model} on ${i.device}  +  ${i.big_model}`;
+}).catch(() => { document.getElementById('info').textContent = 'server not reachable'; });
+
+document.querySelectorAll('.mode button').forEach(b => b.onclick = () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll('.mode button').forEach(x => x.classList.toggle('on', x === b));
+});
+document.querySelectorAll('#empty button').forEach(b => b.onclick = () => { q.value = b.textContent; ask(); });
+q.addEventListener('input', () => { q.style.height = 'auto'; q.style.height = q.scrollHeight + 'px'; });
+q.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } });
+form.onsubmit = e => { e.preventDefault(); ctrl ? ctrl.abort() : ask(); };
+
+function bubble(cls) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + cls;
+  msgs.appendChild(d);
+  return d;
+}
+function scroll() { log.scrollTop = log.scrollHeight; }
+
+async function ask() {
+  const text = q.value.trim();
+  if (!text || ctrl) return;
+  document.getElementById('empty')?.remove();
+  q.value = ''; q.style.height = 'auto';
+  bubble('user').textContent = text;
+  history.push({ role: 'user', content: text });
+  const bot = bubble('bot'), body = document.createElement('div'), meta = document.createElement('div');
+  meta.className = 'meta';
+  bot.append(body, meta);
+  body.className = 'cursor';
+  scroll();
+
+  let opening = '', rest = '', sep = ' ', restNode = null, err = null;
+  ctrl = new AbortController();
+  send.textContent = 'Stop'; send.classList.add('stop');
+  try {
+    const resp = await fetch('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                            body: JSON.stringify({ messages: history, mode }), signal: ctrl.signal });
+    const reader = resp.body.getReader(), dec = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n\n')) >= 0) {                    // one server-sent event per blank line
+        const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+        const ev = (chunk.match(/^event: (.*)$/m) || [])[1];
+        const data = JSON.parse((chunk.match(/^data: (.*)$/m) || [, '{}'])[1]);
+        if (ev === 'opening') {
+          opening = data.text;
+          const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = `uLM · ${data.ms} ms`;
+          const op = document.createElement('span'); op.className = 'opening'; op.textContent = opening;
+          restNode = document.createTextNode('');
+          body.append(tag, op, restNode);
+        } else if (ev === 'delta') {
+          if (rest === '') sep = /^[\s.,;:!?)'\u2019]/.test(data.text) ? '' : ' ';   // space only if needed
+          rest += data.text;
+          restNode.textContent = sep + rest;
+        } else if (ev === 'done') {
+          const parts = [`first words ${data.local_ms} ms`];
+          if (data.big_first_ms) parts.push(`large model's first token ${data.big_first_ms} ms`);
+          parts.push(`total ${(data.total_ms / 1000).toFixed(1)} s`);
+          meta.textContent = parts.join(' · ');
+        } else if (ev === 'error') {
+          err = data.message;
+        }
+        scroll();
+      }
+    }
+  } catch (e) {
+    if (e.name !== 'AbortError') err = 'connection to the server failed';
+  }
+  body.classList.remove('cursor');
+  if (err) { const d = document.createElement('div'); d.className = 'err'; d.textContent = err; bot.appendChild(d); }
+  history.push({ role: 'assistant', content: (opening + (rest ? sep + rest : '')).trim() });
+  ctrl = null; send.textContent = 'Send'; send.classList.remove('stop');
+  q.focus(); scroll();
+}
+</script>
+</body>
+</html>
