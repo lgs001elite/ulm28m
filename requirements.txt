@@ -1,0 +1,11 @@
+# Tested versions (Python 3.12). PyTorch is installed separately by ulm_conda_setup.sh
+# (CUDA 13.0 build on the DGX Spark: pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cu130).
+# transformers must stay 4.x: the official uLM-28M code does not support 5.x.
+transformers==4.57.1
+tokenizers==0.22.2
+safetensors==0.8.0
+huggingface_hub==0.36.2
+sentencepiece==0.2.1
+numpy==2.3.5
+pyarrow==26.0.1          # reading .parquet datasets in train/prepare_data.py
+# for eval/zero_shot.py:  pip install lm-eval==0.4.13

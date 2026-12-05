@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+
+# Environments
+envs/
+.venv/
+venv/
+
+# Hugging Face download metadata (written by ulm_conda_setup.sh into models/uLM-28M/)
+.cache/
+
+# Training data, runs and results (large; recreate with the scripts)
+data/
+runs/
+results/
+*.gguf
+*.log
